@@ -14,6 +14,10 @@ import org.jd.core.v1.model.javasyntax.type.ObjectType;
 
 public class ClassDeclaration extends InterfaceDeclaration {
     protected ObjectType superType;
+    private boolean valueClass;
+
+    public boolean isValueClass() { return valueClass; }
+    public void setValueClass(boolean valueClass) { this.valueClass = valueClass; }
 
     public ClassDeclaration(int flags, String internalName, String name, BodyDeclaration bodyDeclaration) {
         super(null, flags, internalName, name, null, null, bodyDeclaration);

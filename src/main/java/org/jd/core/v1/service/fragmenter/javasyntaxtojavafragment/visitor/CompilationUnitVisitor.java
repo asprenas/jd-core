@@ -26,6 +26,7 @@ import java.util.List;
 import static org.jd.core.v1.model.javasyntax.declaration.Declaration.*;
 
 public class CompilationUnitVisitor extends StatementVisitor {
+    private final java.util.Map<String, InterfaceDeclaration> receiverOwners = new java.util.HashMap<>();
     public static final KeywordToken ABSTRACT = new KeywordToken("abstract");
     public static final KeywordToken ANNOTATION = new KeywordToken("@interface");
     public static final KeywordToken CLASS = new KeywordToken("class");
@@ -399,8 +400,20 @@ public class CompilationUnitVisitor extends StatementVisitor {
 
                 BaseFormalParameter formalParameters = declaration.getFormalParameters();
 
+                int separator = currentInternalTypeName.lastIndexOf('$');
+                InterfaceDeclaration outer = separator < 0 ? null : receiverOwners.get(currentInternalTypeName.substring(0, separator));
                 if (declaration.isCompactCanonical()) {
                     // Record compact canonical constructor: no parameter list
+                } else if (hasReceiver(outer, typeAnnotationReferences)) {
+                    tokens.add(StartBlockToken.START_PARAMETERS_BLOCK);
+                    visitReceiverParameter(outer, typeAnnotationReferences, true);
+                    if (formalParameters != null) {
+                        tokens.add(TextToken.COMMA_SPACE);
+                        fragments.addTokensFragment(tokens);
+                        visitFormalParameters(formalParameters, typeAnnotationReferences);
+                        tokens = new Tokens();
+                    }
+                    tokens.add(EndBlockToken.END_PARAMETERS_BLOCK);
                 } else if (formalParameters == null) {
                     tokens.add(TextToken.LEFTRIGHTROUNDBRACKETS);
                 } else {
@@ -742,11 +755,37 @@ public class CompilationUnitVisitor extends StatementVisitor {
     }
 
     /** 'void m(@A Foo this)': the receiver parameter, only written for its annotations */
-    protected void visitReceiverParameter(AnnotationReferences<AnnotationReference> references) {
-        references.accept(this);
+    private boolean hasReceiver(InterfaceDeclaration owner, TypeAnnotationReferences annotations) {
+        if (owner == null || annotations == null) return false;
+        if (annotations.get(TypeAnnotationReferences.METHOD_RECEIVER, -1, "") != null) return true;
+        BaseTypeParameter params = owner.getTypeParameters();
+        for (int i = 0; params != null && i < params.size(); i++) {
+            if (annotations.get(TypeAnnotationReferences.METHOD_RECEIVER, -1, "3," + i + ";") != null) return true;
+        }
+        return false;
+    }
+
+    private void visitReceiverParameter(InterfaceDeclaration owner, TypeAnnotationReferences annotations, boolean constructor) {
+        AnnotationReferences<AnnotationReference> refs = annotations.get(TypeAnnotationReferences.METHOD_RECEIVER, -1, "");
+        if (refs != null) {
+            refs.accept(this);
+            tokens.add(TextToken.SPACE);
+        }
+        tokens.add(new ReferenceToken(ReferenceToken.TYPE, owner.getInternalTypeName(), owner.getName(), null, currentInternalTypeName));
+        if (owner.getTypeParameters() != null) {
+            tokens.add(TextToken.LEFTANGLEBRACKET);
+            int i = 0;
+            for (TypeParameter param : owner.getTypeParameters()) {
+                if (i > 0) tokens.add(TextToken.COMMA_SPACE);
+                visitAnnotatedType(new GenericType(param.getIdentifier()), annotations, TypeAnnotationReferences.METHOD_RECEIVER, -1, "3," + i++ + ";");
+            }
+            tokens.add(TextToken.RIGHTANGLEBRACKET);
+        }
         tokens.add(TextToken.SPACE);
-        tokens.add(new ReferenceToken(ReferenceToken.TYPE, currentInternalTypeName, currentTypeName, null, currentInternalTypeName));
-        tokens.add(TextToken.SPACE);
+        if (constructor) {
+            tokens.add(new TextToken(owner.getName()));
+            tokens.add(TextToken.DOT);
+        }
         tokens.add(THIS);
     }
 
@@ -1260,19 +1299,20 @@ public class CompilationUnitVisitor extends StatementVisitor {
             currentMethodParamNames.clear();
 
             BaseFormalParameter formalParameters = declaration.getFormalParameters();
-            AnnotationReferences<AnnotationReference> receiverReferences = (typeAnnotationReferences == null) ? null : typeAnnotationReferences.get(TypeAnnotationReferences.METHOD_RECEIVER, -1, "");
+            InterfaceDeclaration owner = receiverOwners.get(currentInternalTypeName);
+            boolean receiver = hasReceiver(owner, typeAnnotationReferences);
 
-            if ((formalParameters == null) && (receiverReferences == null)) {
+            if ((formalParameters == null) && !receiver) {
                 tokens.add(TextToken.LEFTRIGHTROUNDBRACKETS);
             } else if (formalParameters == null) {
                 tokens.add(StartBlockToken.START_PARAMETERS_BLOCK);
-                visitReceiverParameter(receiverReferences);
+                visitReceiverParameter(owner, typeAnnotationReferences, false);
                 tokens.add(EndBlockToken.END_PARAMETERS_BLOCK);
             } else {
                 tokens.add(StartBlockToken.START_PARAMETERS_BLOCK);
 
-                if (receiverReferences != null) {
-                    visitReceiverParameter(receiverReferences);
+                if (receiver) {
+                    visitReceiverParameter(owner, typeAnnotationReferences, false);
                     tokens.add(TextToken.COMMA_SPACE);
                 }
                 fragments.addTokensFragment(tokens);
@@ -1411,6 +1451,10 @@ public class CompilationUnitVisitor extends StatementVisitor {
 
         // Build tokens for access
         buildTokensForTypeAccessFlags(flags);
+        if (declaration instanceof ClassDeclaration && ((ClassDeclaration)declaration).isValueClass()) {
+            tokens.add(new KeywordToken("value"));
+            tokens.add(TextToken.SPACE);
+        }
 
         if (declaration instanceof InterfaceDeclaration) {
             // Java 17+ sealed types
@@ -1451,6 +1495,7 @@ public class CompilationUnitVisitor extends StatementVisitor {
     }
 
     protected void buildFragmentsForClassOrInterfaceDeclaration(InterfaceDeclaration declaration, int flags, KeywordToken keyword) {
+        receiverOwners.put(declaration.getInternalTypeName(), declaration);
         buildFragmentsForTypeDeclaration(declaration, flags, keyword);
 
         // Build tokens for type parameterTypes

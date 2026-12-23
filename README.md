@@ -22,9 +22,20 @@ and default methods. JD-Core is the engine of JD-GUI.
 
 The library requires Java 8 or later at runtime (bytecode is compiled with `--release 8`).
 
-Known decompilation issues found with recent libraries (e.g. nested capturing lambdas,
-missing casts on overloaded calls) are listed as TODO in
-[JarFileToJavaSourceTest](src/test/java/org/jd/core/v1/JarFileToJavaSourceTest.java).
+### Java 26–28 preview coverage
+
+JD-Core recognizes selected Java 26 and 27 preview patterns, including numeric
+exactness checks, primitive switch constants, guarded int patterns on Object
+and long-to-int record components. Java 28 EA support covers value class
+declarations. These transformations depend on the class file version and
+the bytecode emitted by javac. Unsupported patterns can fall back to bytecode.
+
+To run the [round-trip samples](src/test/java26plus) on Linux, use JDK 25 for
+Gradle and set `JDK26`, `JDK27` and `JDK28` to the corresponding JDK homes
+(tested with 26.0.2.1, 27+35 and 28 EA+29). Run `bash gradlew verifyJava26Plus`.
+The task compiles each sample with and without debug information, recompiles
+its decompiled source and compares output on the matching JVM. It requires
+Bash and diff and runs separately from the default build.
 
 ## How to build JD-Core ?
 Requires JDK 17 or later (Gradle 9.1). Tested on JDK 17, 21 and 25.

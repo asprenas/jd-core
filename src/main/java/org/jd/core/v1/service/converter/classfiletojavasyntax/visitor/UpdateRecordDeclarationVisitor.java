@@ -70,6 +70,12 @@ public class UpdateRecordDeclarationVisitor {
                     if (canonicalDescriptor.toString().equals(m.getDescriptor())) {
                         ClassFileConstructorDeclaration constructor = (ClassFileConstructorDeclaration)method;
                         recordComponents = constructor.getFormalParameters();
+                        if (recordComponents != null && recordComponents.size() == components.length) {
+                            int index = 0;
+                            for (FormalParameter parameter : recordComponents) {
+                                parameter.setName(components[index++].getName());
+                            }
+                        }
                         updateCanonicalConstructor(constructor, components);
                     }
                 } else if (isGeneratedObjectMethod(classFile, m) || isGeneratedAccessor(classFile, m, componentNames)) {

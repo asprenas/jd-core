@@ -60,6 +60,7 @@ public class ByteCodeParser {
     private TypeMaker typeMaker;
     private LocalVariableMaker localVariableMaker;
     protected boolean genericTypesSupported;
+    private final boolean primitivePatterns;
     private String internalTypeName;
     private AbstractTypeParametersToTypeArgumentsBinder typeParametersToTypeArgumentsBinder;
     private AttributeBootstrapMethods attributeBootstrapMethods;
@@ -78,6 +79,8 @@ public class ByteCodeParser {
         this.typeMaker = typeMaker;
         this.localVariableMaker = localVariableMaker;
         this.genericTypesSupported = (classFile.getMajorVersion() >= 49); // (majorVersion >= Java 5)
+        primitivePatterns = classFile.hasPrimitivePatternsPreview();
+
         this.internalTypeName = classFile.getInternalTypeName();
         this.attributeBootstrapMethods = classFile.getAttribute("BootstrapMethods");
         this.bodyDeclaration = bodyDeclaration;
@@ -908,13 +911,20 @@ public class ByteCodeParser {
                     name = constants.getConstantUtf8(constantNameAndType.getNameIndex());
                     descriptor = constants.getConstantUtf8(constantNameAndType.getDescriptorIndex());
                     TypeMaker.MethodTypes methodTypes = makeMethodTypes(ot.getInternalName(), name, descriptor);
-                    if ((references != null) && (methodTypes.parameterTypes != null) && (methodTypes.parameterTypes.size() == 1)) {
-                        // 'm((@A Object)s)': with several parameters, the cast argument is unknown
-                        addUpcast(stack, references, methodTypes.parameterTypes.getFirst());
+                    if (references != null && methodTypes.parameterTypes != null && methodTypes.parameterTypes.size() > 0) {
+                        addUpcast(stack, references, methodTypes.parameterTypes.getLast());
                     }
                     BaseExpression parameters = extractParametersFromStack(statements, stack, methodTypes.parameterTypes);
 
                     if (opcode == 184) { // INVOKESTATIC
+                        if (primitivePatterns && "java/lang/runtime/ExactConversionsSupport".equals(ot.getInternalName())
+                                && parameters != null && !parameters.isList() && parameters.getFirst().isLocalVariableReferenceExpression()) {
+                            PrimitiveType target = exactConversionTarget(name, descriptor);
+                            if (target != null) {
+                                stack.push(new InstanceOfExpression(lineNumber, parameters.getFirst(), target));
+                                break;
+                            }
+                        }
                         expression1 = setTypeArgumentAnnotations(typeParametersToTypeArgumentsBinder.newMethodInvocationExpression(lineNumber, new ObjectTypeReferenceExpression(lineNumber, ot), ot, name, descriptor, methodTypes, parameters), typeArgumentReferences);
                         if (TYPE_VOID.equals(methodTypes.returnedType)) {
                             typeParametersToTypeArgumentsBinder.bindParameterTypesWithArgumentTypes(TYPE_OBJECT, expression1);
@@ -1519,13 +1529,24 @@ public class ByteCodeParser {
                     // Labels of the cases merged by javac (see RecordPatternSwitchMaker)
                     bootstrapMethod = new BootstrapMethod(bootstrapMethod.getBootstrapMethodRef(), switchArguments);
                 }
-                stack.push(invokeDynamicMaker.makeSwitchIndex(lineNumber, indyMethodName, bootstrapMethod, indyParameters, indyDescriptor));
+                stack.push(invokeDynamicMaker.makeSwitchIndex(lineNumber, indyMethodName, bootstrapMethod, indyParameters, indyDescriptor, primitivePatterns));
                 return;
             default:
                 // Unknown bootstrap method: fall back to byte code output
                 throw new IllegalStateException("parseInvokeDynamic : unsupported bootstrap method " + bootstrapOwner);
         }
 
+        if (primitivePatterns && indyParameters != null && indyParameters.isList()) {
+            // javac folds unconditional primitive tests to iconst_1 before string concatenation.
+            List<Type> types = getTypes(indyMethodTypes.parameterTypes);
+            List<Expression> args = indyParameters.getList();
+            for (int i = 0; i < args.size(); i++) {
+                Expression arg = args.get(i);
+                if (types.get(i) == TYPE_BOOLEAN && arg.isIntegerConstantExpression()) {
+                    args.set(i, new BooleanExpression(arg.getLineNumber(), arg.getIntegerValue() != 0));
+                }
+            }
+        }
         if ("makeConcatWithConstants".equals(indyMethodName)) {
             // Create Java 9+ string concatenation
             String recipe = constants.getConstantString(bootstrapArguments[0]);
@@ -1923,6 +1944,28 @@ public class ByteCodeParser {
      * '(@A Object)s': the type annotation of a cast without 'checkcast'. Any upcast compiles to the same byte code,
      * the type of the variable is the cast type
      */
+    private static PrimitiveType exactConversionTarget(String name, String descriptor) {
+        String prefix;
+        switch (descriptor) {
+            case "(I)Z": prefix = "isIntTo"; break;
+            case "(J)Z": prefix = "isLongTo"; break;
+            case "(F)Z": prefix = "isFloatTo"; break;
+            case "(D)Z": prefix = "isDoubleTo"; break;
+            default: return null;
+        }
+        if (!name.startsWith(prefix)) return null;
+        switch (name.substring(prefix.length())) {
+            case "ByteExact": return PrimitiveType.TYPE_BYTE;
+            case "ShortExact": return PrimitiveType.TYPE_SHORT;
+            case "CharExact": return PrimitiveType.TYPE_CHAR;
+            case "IntExact": return PrimitiveType.TYPE_INT;
+            case "LongExact": return PrimitiveType.TYPE_LONG;
+            case "FloatExact": return PrimitiveType.TYPE_FLOAT;
+            case "DoubleExact": return PrimitiveType.TYPE_DOUBLE;
+            default: return null;
+        }
+    }
+
     private Expression addUpcast(DefaultStack<Expression> stack, int offset, AbstractLocalVariable localVariable, Expression valueRef) {
         TypeAnnotationReferences references = (upcastTypeAnnotations == null) ? null : upcastTypeAnnotations.get(offset);
 
@@ -2573,7 +2616,7 @@ public class ByteCodeParser {
         }
 
         // 'Type name': declared by the pattern
-        String descriptor = value.getAccessorDescriptor();
+        String descriptor = value.narrowedToInt ? "()I" : value.getAccessorDescriptor();
         Type type = (value.getType() == null) ? typeMaker.makeFromSignature(descriptor.substring(descriptor.indexOf(')') + 1)) : typeMaker.makeFromDescriptorOrInternalTypeName(value.getType());
         AbstractLocalVariable binding = localVariableMaker.getLocalVariableInAssignment(typeBounds, value.getBindingIndex(), value.getBindingOffset(), type);
         binding.setDeclared(true);

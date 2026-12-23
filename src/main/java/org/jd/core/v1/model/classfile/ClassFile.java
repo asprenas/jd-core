@@ -43,6 +43,9 @@ public class ClassFile {
 
     public int getMinorVersion() { return minorVersion; }
     public int getMajorVersion() { return majorVersion; }
+    public boolean hasPrimitivePatternsPreview() {
+        return (majorVersion == 70 || majorVersion == 71) && minorVersion == 65535;
+    }
 
     public int getAccessFlags() {
         return accessFlags;
