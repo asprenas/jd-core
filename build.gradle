@@ -6,7 +6,15 @@ plugins {
 }
 
 group = 'org.jd'
-version = '1.3.5'
+version = '1.4.0'
+
+tasks.register('verifyJava26Plus', Exec) {
+    group = 'verification'
+    description = 'Round-trip preview samples using JDK26, JDK27 and JDK28'
+    dependsOn 'testClasses'
+    environment 'JAVA_HOME', System.getProperty('java.home')
+    commandLine 'bash', 'src/test/java26plus/verify.sh'
+}
 
 repositories {
     mavenCentral()

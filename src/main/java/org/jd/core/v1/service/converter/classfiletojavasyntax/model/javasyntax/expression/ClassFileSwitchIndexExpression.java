@@ -8,7 +8,7 @@ package org.jd.core.v1.service.converter.classfiletojavasyntax.model.javasyntax.
 
 import org.jd.core.v1.model.javasyntax.expression.Expression;
 import org.jd.core.v1.model.javasyntax.expression.TernaryOperatorExpression;
-import org.jd.core.v1.model.javasyntax.type.ObjectType;
+
 import org.jd.core.v1.model.javasyntax.type.Type;
 
 import java.util.List;
@@ -44,10 +44,10 @@ public class ClassFileSwitchIndexExpression extends TernaryOperatorExpression {
 
     /** A 'case' label: a type pattern (type), or a constant (value: an expression). */
     public static class Label {
-        protected ObjectType type;
+        protected Type type;
         protected Expression value;
 
-        public Label(ObjectType type, Expression value) {
+        public Label(Type type, Expression value) {
             this.type = type;
             this.value = value;
         }
@@ -56,7 +56,7 @@ public class ClassFileSwitchIndexExpression extends TernaryOperatorExpression {
             return value == null;
         }
 
-        public ObjectType getType() {
+        public Type getType() {
             return type;
         }
 

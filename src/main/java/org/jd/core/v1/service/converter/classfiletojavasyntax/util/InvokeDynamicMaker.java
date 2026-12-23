@@ -195,7 +195,7 @@ public class InvokeDynamicMaker {
      * label at or after 'restart' matching the selector, or the number of labels:
      *   selector == null ? -1 : (restart <= 0 && match0) ? 0 : (restart <= 1 && match1) ? 1 : ... : n
      */
-    public Expression makeSwitchIndex(int lineNumber, String indyMethodName, BootstrapMethod bootstrapMethod, BaseExpression indyParameters, String indyDescriptor) {
+    public Expression makeSwitchIndex(int lineNumber, String indyMethodName, BootstrapMethod bootstrapMethod, BaseExpression indyParameters, String indyDescriptor, boolean primitivePatterns) {
         if ((indyParameters == null) || !indyParameters.isList() || (indyParameters.size() != 2)) {
             throw new IllegalStateException("SwitchBootstraps : unexpected parameters");
         }
@@ -220,21 +220,77 @@ public class InvokeDynamicMaker {
         int[] arguments = bootstrapMethod.getBootstrapArguments();
         Expression result = new IntegerConstantExpression(lineNumber, TYPE_INT, arguments.length);
         List<ClassFileSwitchIndexExpression.Label> labels = new ArrayList<>(arguments.length);
+        boolean primitiveSelector = primitivePatterns && indyDescriptor.matches("\\([JFDZ]I\\)I");
 
         for (int argument : arguments) {
-            labels.add(makeLabel(lineNumber, argument, enumType));
+            if (primitiveSelector) {
+                labels.add(new ClassFileSwitchIndexExpression.Label(null, primitiveLabel(lineNumber, argument, indyDescriptor.charAt(1))));
+            } else {
+                if (primitivePatterns && "(Ljava/lang/Object;I)I".equals(indyDescriptor) && isIntPattern(argument)) {
+                    labels.add(new ClassFileSwitchIndexExpression.Label(TYPE_INT, null));
+                } else {
+                    labels.add(makeLabel(lineNumber, argument, enumType));
+                }
+            }
         }
 
         for (int i = arguments.length - 1; i >= 0; i--) {
-            Expression match = makeLabelMatch(lineNumber, selector, arguments[i], enumType);
+            Expression match;
+            if (primitiveSelector) {
+                Expression value = labels.get(i).getValue();
+                switch (indyDescriptor.charAt(1)) {
+                    case 'F': match = compareIsZero(lineNumber, "java/lang/Float", "(FF)I", PrimitiveType.TYPE_FLOAT, selector, value); break;
+                    case 'D': match = compareIsZero(lineNumber, "java/lang/Double", "(DD)I", PrimitiveType.TYPE_DOUBLE, selector, value); break;
+                    default: match = new BinaryOperatorExpression(lineNumber, TYPE_BOOLEAN, selector, "==", value, 8);
+                }
+            } else {
+                match = labels.get(i).getType() == TYPE_INT
+                        ? new InstanceOfExpression(lineNumber, selector, typeMaker.makeFromInternalTypeName("java/lang/Integer"))
+                        : makeLabelMatch(lineNumber, selector, arguments[i], enumType);
+            }
             Expression restartTest = new BinaryOperatorExpression(lineNumber, TYPE_BOOLEAN, restart, "<=", new IntegerConstantExpression(lineNumber, TYPE_INT, i), 7);
             Expression condition = new BinaryOperatorExpression(lineNumber, TYPE_BOOLEAN, restartTest, "&&", match, 13);
             result = new TernaryOperatorExpression(lineNumber, TYPE_INT, condition, new IntegerConstantExpression(lineNumber, TYPE_INT, i), result);
         }
 
+        if (primitiveSelector && result instanceof TernaryOperatorExpression) {
+            return new ClassFileSwitchIndexExpression((TernaryOperatorExpression)result, selector, restart, labels);
+        }
         Expression isNull = new BinaryOperatorExpression(lineNumber, TYPE_BOOLEAN, selector, "==", new NullExpression(lineNumber, TYPE_OBJECT), 8);
         TernaryOperatorExpression index = new TernaryOperatorExpression(lineNumber, TYPE_INT, isNull, new IntegerConstantExpression(lineNumber, TYPE_INT, -1), result);
         return new ClassFileSwitchIndexExpression(index, selector, restart, labels);
+    }
+
+    private boolean isIntPattern(int index) {
+        Constant label = constants.getConstant(index);
+        if (!(label instanceof ConstantDynamic)) return false;
+        ConstantDynamic dynamic = (ConstantDynamic)label;
+        ConstantNameAndType pair = constants.getConstant(dynamic.getNameAndTypeIndex());
+        String[] method = getBootstrapMethod(bootstrapMethods[dynamic.getClassIndex()]);
+        return "java/lang/invoke/ConstantBootstraps".equals(method[0]) && "primitiveClass".equals(method[1])
+                && "I".equals(constants.getConstantUtf8(pair.getNameIndex()))
+                && "Ljava/lang/Class;".equals(constants.getConstantUtf8(pair.getDescriptorIndex()));
+    }
+
+    private Expression primitiveLabel(int line, int index, char descriptor) {
+        Constant label = constants.getConstant(index);
+        if (descriptor == 'J' && label instanceof ConstantLong) return new LongConstantExpression(line, ((ConstantLong)label).getValue());
+        if (descriptor == 'F' && label instanceof ConstantFloat) return new FloatConstantExpression(line, ((ConstantFloat)label).getValue());
+        if (descriptor == 'D' && label instanceof ConstantDouble) return new DoubleConstantExpression(line, ((ConstantDouble)label).getValue());
+        if (descriptor == 'Z' && label instanceof ConstantDynamic) {
+            ConstantDynamic dynamic = (ConstantDynamic)label;
+            BootstrapMethod bootstrap = bootstrapMethods[dynamic.getClassIndex()];
+            ConstantNameAndType pair = constants.getConstant(dynamic.getNameAndTypeIndex());
+            String[] method = getBootstrapMethod(bootstrap);
+            if ("java/lang/invoke/ConstantBootstraps".equals(method[0]) && "getStaticFinal".equals(method[1])
+                    && bootstrap.getBootstrapArguments().length == 0 && "Ljava/lang/Boolean;".equals(constants.getConstantUtf8(pair.getDescriptorIndex()))) {
+                switch (constants.getConstantUtf8(pair.getNameIndex())) {
+                    case "TRUE": return new BooleanExpression(line, true);
+                    case "FALSE": return new BooleanExpression(line, false);
+                }
+            }
+        }
+        throw new IllegalStateException("Unsupported primitive switch label " + label);
     }
 
     /** The source form of a label: a type pattern, or a constant ('case "a"', 'case 1', 'case Coin.HEADS') */

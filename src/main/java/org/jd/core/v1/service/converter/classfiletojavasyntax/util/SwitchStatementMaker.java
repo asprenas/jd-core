@@ -449,7 +449,7 @@ public class SwitchStatementMaker {
                                 expressionLabel.setGuard(removeGuard(block, restart, i + 1));
                             }
                         } else {
-                            Expression binding = (blockLabels.size() == 1) ? removeBinding(block, selector) : null;
+                            Expression binding = (blockLabels.size() == 1) ? removeBinding(block, selector, l.getType() == PrimitiveType.TYPE_INT) : null;
                             expressionLabel.setExpression(new TypePatternExpression(lineNumber, l.getType(), binding));
                             if (restartAssigned && (blockLabels.size() == 1)) {
                                 Expression guard = removeGuard(block, restart, i + 1);
@@ -492,7 +492,7 @@ public class SwitchStatementMaker {
                     SwitchStatement.Block block = blocks.get(j);
 
                     if (block.isSwitchStatementLabelBlock() && (((SwitchStatement.LabelBlock)block).getLabel() == SwitchStatement.DEFAULT_LABEL)) {
-                        Expression binding = removeBinding(block, selector);
+                        Expression binding = removeBinding(block, selector, labels.get(i).getType() == PrimitiveType.TYPE_INT);
 
                         if (binding != null) {
                             SwitchStatement.Label label = new SwitchStatement.ExpressionLabel(new TypePatternExpression(binding.getLineNumber(), labels.get(i).getType(), binding));
@@ -539,7 +539,7 @@ public class SwitchStatementMaker {
             }
         }
 
-        if (!nullThrows && !usedIndexes.contains(-1)) {
+        if (!selector.getType().isPrimitiveType() && !nullThrows && !usedIndexes.contains(-1)) {
             // No null check and no 'case null': javac sends null (index -1) to the 'default' target
             SwitchStatement.Label nullLabel = new SwitchStatement.ExpressionLabel(new NullExpression(selector.getLineNumber(), ObjectType.TYPE_OBJECT));
 
@@ -866,6 +866,10 @@ public class SwitchStatementMaker {
 
     /** First statement 'x = (T)selector;' or 'x = selector;' of the block: returns the variable x */
     protected static Expression getBinding(SwitchStatement.Block block, Expression selector) {
+        return getBinding(block, selector, false);
+    }
+
+    private static Expression getBinding(SwitchStatement.Block block, Expression selector, boolean unboxInt) {
         BaseStatement statements = block.getStatements();
 
         if ((statements == null) || (statements.size() == 0)) {
@@ -880,6 +884,11 @@ public class SwitchStatementMaker {
 
         Expression right = expression.getRightExpression();
 
+        if (unboxInt) {
+            if (!right.isMethodInvocationExpression() || !"java/lang/Integer".equals(right.getInternalTypeName())
+                    || !"intValue".equals(right.getName()) || !"()I".equals(right.getDescriptor())) return null;
+            right = right.getExpression();
+        }
         if (right.isCastExpression()) {
             right = right.getExpression();
         }
@@ -887,8 +896,8 @@ public class SwitchStatementMaker {
         return isSameLocalVariable(right, selector) ? expression.getLeftExpression() : null;
     }
 
-    protected static Expression removeBinding(SwitchStatement.Block block, Expression selector) {
-        Expression binding = getBinding(block, selector);
+    protected static Expression removeBinding(SwitchStatement.Block block, Expression selector, boolean unboxInt) {
+        Expression binding = getBinding(block, selector, unboxInt);
 
         if (binding != null) {
             BaseStatement statements = block.getStatements();

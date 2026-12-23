@@ -136,6 +136,9 @@ public class ConvertClassFileProcessor implements Processor {
                 typeTypes.thisType.getInternalName(), typeTypes.thisType.getName(),
                 typeTypes.typeParameters, typeTypes.superType,
                 typeTypes.interfaces, bodyDeclaration);
+        // JDK 28 preview reuses ACC_SUPER as ACC_IDENTITY.
+        declaration.setValueClass(classFile.getMajorVersion() == 72 && classFile.getMinorVersion() == 65535
+                && (classFile.getAccessFlags() & 0x0020) == 0);
         declaration.setTypeAnnotationReferences(convertTypeAnnotationReferences(converter, classFile));
         return declaration;
     }

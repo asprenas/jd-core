@@ -48,6 +48,7 @@ public class RecordPatternMaker {
         protected DefaultList<Value> components = new DefaultList<>();
 
         public Value getParent() { return parent; }
+        public boolean narrowedToInt;
         public String getAccessorDescriptor() { return accessorDescriptor; }
         public String getType() { return type; }
         public int getBindingIndex() { return bindingIndex; }
@@ -63,6 +64,7 @@ public class RecordPatternMaker {
         protected int failOffset = -1;      // -1: the pattern can not fail (switch label without nested test)
         protected int rootIndex;            // Local variable index of the matched expression
         protected boolean instanceOf;       // 'o instanceof R(...)' or the label of a pattern switch
+        protected boolean primitivePatterns;
         protected Value root = new Value();
 
         public int getFromOffset() { return fromOffset; }
@@ -98,7 +100,7 @@ public class RecordPatternMaker {
 
         // Cases merged by javac in nested switches, then the other record patterns of the rewritten code
         Map<Integer, Region> flattened = RecordPatternSwitchMaker.flatten(classFile, method, accessorOffsets, switchArguments);
-        Map<Integer, Region> regions = makeRegions(method, classFile.getMajorVersion());
+        Map<Integer, Region> regions = makeRegions(method, classFile);
 
         if (flattened == null) {
             return regions;
@@ -109,7 +111,8 @@ public class RecordPatternMaker {
         return flattened;
     }
 
-    protected static Map<Integer, Region> makeRegions(Method method, int majorVersion) {
+    protected static Map<Integer, Region> makeRegions(Method method, ClassFile classFile) {
+        int majorVersion = classFile.getMajorVersion();
         AttributeCode attributeCode = method.getAttribute("Code");
 
         if ((attributeCode == null) || (attributeCode.getExceptionTable() == null)) {
@@ -141,7 +144,7 @@ public class RecordPatternMaker {
 
         for (int offset = 0; offset < code.length; ) {
             HashSet<Integer> regionAccessorOffsets = new HashSet<>();
-            Region region = match(constants, code, offset, accessorOffsets, regionAccessorOffsets, localVariables, majorVersion);
+            Region region = match(constants, code, offset, accessorOffsets, regionAccessorOffsets, localVariables, majorVersion, classFile.hasPrimitivePatternsPreview());
 
             if ((region != null) && !containsBranchTarget(branchTargets, region)) {
                 regions.put(offset, region);
@@ -196,8 +199,9 @@ public class RecordPatternMaker {
         return regions;
     }
 
-    protected static Region match(ConstantPool constants, byte[] code, int fromOffset, Set<Integer> accessorOffsets, Set<Integer> regionAccessorOffsets, LocalVariable[] localVariables, int majorVersion) {
+    protected static Region match(ConstantPool constants, byte[] code, int fromOffset, Set<Integer> accessorOffsets, Set<Integer> regionAccessorOffsets, LocalVariable[] localVariables, int majorVersion, boolean primitivePatterns) {
         Region region = new Region();
+        region.primitivePatterns = primitivePatterns;
         Value root = region.root;
         HashMap<Integer, Value> values = new HashMap<>(); // Synthetic variables
         int offset = fromOffset;
@@ -341,6 +345,23 @@ public class RecordPatternMaker {
 
             int next = offset + load[2];
             opcode = code[next] & 255;
+
+            // javac checks a narrowing component before loading the same temporary for l2i.
+            if (region.primitivePatterns && load[0] == 'l' && "()J".equals(value.accessorDescriptor)
+                    && next + 6 < code.length && isInvoke(constants, code, next, 184, "java/lang/runtime/ExactConversionsSupport", "isLongToIntExact")
+                    && (code[next + 3] & 255) == 153 && failCheck.test(next + 3 + readSignedShort(code, next + 4))) {
+                int[] reload = decodeLoad(code, next + 6);
+                if (reload == null || reload[0] != 'l' || reload[1] != load[1]) return -1;
+                int conversion = next + 6 + reload[2];
+                if ((code[conversion] & 255) != 136) return -1;
+                store = decodeStore(code, conversion + 1);
+                if (store == null || store[0] != 'i' || value.bindingIndex != -1) return -1;
+                offset = conversion + 1 + store[2];
+                value.bindingIndex = store[1];
+                value.bindingOffset = offset;
+                value.narrowedToInt = true;
+                continue;
+            }
 
             if ((load[0] == 'a') && (opcode == 193) && ((code[next+3] & 255) == 153)) { // INSTANCEOF; IFEQ: nested test
                 if (!failCheck.test(next + 3 + readSignedShort(code, next+4))) {

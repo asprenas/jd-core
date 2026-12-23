@@ -213,7 +213,9 @@ public class JavaTypeAnnotationTest {
             "    }\n" +
             "    public void passed(String s) {\n" +
             "        use((@A Object)s);\n" +
+            "        pair(1, (@A Object)s);\n" +
             "    }\n" +
+            "    void pair(int n, Object o) {}\n" +
             "    void use(Object o) {}\n" +
             "}\n");
 
@@ -223,6 +225,7 @@ public class JavaTypeAnnotationTest {
         assertTrue(source.contains("return (@A Object)s;"), "return");
         assertTrue(source.contains("this.field = (@A Object)s;"), "field");
         assertTrue(source.contains("use((@A Object)s);"), "argument");
+        assertTrue(source.contains("pair(1, (@A Object)s);"), source);
         assertTrue(CompilerUtil.compile("11",
             new JavaSourceFileObject("p/A", sources.get("p/A")),
             new JavaSourceFileObject("p/Upcasts", source)), "the decompiled source does not recompile");
@@ -270,6 +273,19 @@ public class JavaTypeAnnotationTest {
     }
 
     /** Remaining item C4: receiver parameters (0x15) */
+    @Test
+    public void genericReceiver() throws Exception {
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("p/A", "package p; import java.lang.annotation.*; @Target(ElementType.TYPE_USE) public @interface A {}");
+        sources.put("p/Outer", "package p; public class Outer<T> { public void m(Outer<@A T> this) {} " +
+                "public class Inner { public Inner(@A Outer<T> Outer.this, int x) {} } }");
+        String source = new InMemorySample(sources, "-g", "--release", "11").decompile("p/Outer", Collections.emptyMap());
+        assertTrue(source.contains("Outer<@A T> this"), source);
+        assertTrue(source.contains("@A Outer<T> Outer.this, int x"), source);
+        assertTrue(CompilerUtil.compile("11", new JavaSourceFileObject("p/A", sources.get("p/A")),
+                new JavaSourceFileObject("p/Outer", source)));
+    }
+
     @Test
     public void receiverParameter() throws Exception {
         Map<String, String> sources = new LinkedHashMap<>();
